@@ -201,6 +201,8 @@ var coinResults = coinList map (coinName) -> {
 }]]></ee:set-payload>
         </ee:message>
     </ee:transform>
+		<logger level="INFO" doc:name="Logger" doc:id="49b81ba1-98a9-432f-b6b7-5574f1af4faf" message="ok"/>
+
 
 </flow>
 </mule>

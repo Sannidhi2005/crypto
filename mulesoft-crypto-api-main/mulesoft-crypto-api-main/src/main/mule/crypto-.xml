@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" 
+      xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit" 
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" 
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" 
+      xmlns:http="http://www.mulesoft.org/schema/mule/http" 
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd 
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd 
+        http://www.mulesoft.org/schema/mule/mule-apikit http://www.mulesoft.org/schema/mule/mule-apikit/current/mule-apikit.xsd 
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- ✅ HTTP Listener Config -->
+    <http:listener-config name="crypto--httpListenerConfig">
+        <http:listener-connection host="0.0.0.0" port="8081" />
+    </http:listener-config>
+
+    <!-- ✅ CoinGecko Request Config -->
+    <http:request-config name="CoinGecko_Config" basePath="/api/v3">
+        <http:request-connection protocol="HTTPS" host="api.coingecko.com" port="443"/>
+    </http:request-config>
+
+    <!-- ✅ APIkit Config -->
+    <apikit:config name="crypto--config" 
+        api="resource::a98bd9d6-14d4-4f84-8cc3-b7cdf3b15d07:crypto:1.0.0:raml:zip:crypto-.raml" 
+        outboundHeadersMapName="outboundHeaders" 
+        httpStatusVarName="httpStatus" />
+
+    <!-- ✅ Main Flow -->
+    <flow name="crypto--main">
+        <http:listener config-ref="crypto--httpListenerConfig" path="/api/*">
+            <http:response statusCode="#[vars.httpStatus default 200]">
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:response>
+            <http:error-response statusCode="#[vars.httpStatus default 500]">
+                <http:body>#[payload]</http:body>
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:error-response>
+        </http:listener>
+        <apikit:router config-ref="crypto--config" />
+        <error-handler>
+            <on-error-propagate type="APIKIT:BAD_REQUEST">
+                <ee:transform doc:name="Transform Message">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{message: "Bad request"}]]></ee:set-payload>
+                    </ee:message>
+                    <ee:variables>
+                        <ee:set-variable variableName="httpStatus">400</ee:set-variable>
+                    </ee:variables>
+                </ee:transform>
+            </on-error-propagate>
+            <on-error-propagate type="APIKIT:NOT_FOUND">
+                <ee:transform doc:name="Transform Message">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{message: "Resource not found"}]]></ee:set-payload>
+                    </ee:message>
+                    <ee:variables>
+                        <ee:set-variable variableName="httpStatus">404</ee:set-variable>
+                    </ee:variables>
+                </ee:transform>
+            </on-error-propagate>
+            <on-error-propagate type="APIKIT:METHOD_NOT_ALLOWED">
+                <ee:transform doc:name="Transform Message">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{message: "Method not allowed"}]]></ee:set-payload>
+                    </ee:message>
+                    <ee:variables>
+                        <ee:set-variable variableName="httpStatus">405</ee:set-variable>
+                    </ee:variables>
+                </ee:transform>
+            </on-error-propagate>
+        </error-handler>
+    </flow>
+
+    <!-- ✅ Console Flow -->
+    <flow name="crypto--console">
+        <http:listener config-ref="crypto--httpListenerConfig" path="/console/*">
+            <http:response statusCode="#[vars.httpStatus default 200]">
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:response>
+            <http:error-response statusCode="#[vars.httpStatus default 500]">
+                <http:body>#[payload]</http:body>
+                <http:headers>#[vars.outboundHeaders default {}]</http:headers>
+            </http:error-response>
+        </http:listener>
+        <apikit:console config-ref="crypto--config" />
+        <error-handler>
+            <on-error-propagate type="APIKIT:NOT_FOUND">
+                <ee:transform doc:name="Transform Message">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{message: "Resource not found"}]]></ee:set-payload>
+                    </ee:message>
+                    <ee:variables>
+                        <ee:set-variable variableName="httpStatus">404</ee:set-variable>
+                    </ee:variables>
+                </ee:transform>
+            </on-error-propagate>
+        </error-handler>
+    </flow>
+<!-- ✅ GET /crypto - Single Coin Flow -->
+<flow name="get:\crypto:crypto--config">
+
+    <!-- ✅ STEP 1: Save coin name FIRST -->
+    <set-variable 
+        variableName="coinName" 
+        value="#[attributes.queryParams.coin]" 
+        doc:name="Save Coin Name"/>
+
+    <!-- ✅ STEP 2: Call CoinGecko API -->
+    <http:request method="GET"
+        config-ref="CoinGecko_Config"
+        path="/simple/price"
+        doc:name="Call CoinGecko API">
+        <http:query-params><![CDATA[#[output application/java
+---
+{
+    "ids": vars.coinName,
+    "vs_currencies": "usd",
+    "include_market_cap": "true",
+    "include_24hr_change": "true",
+    "include_24hr_vol": "true"
+}]]]></http:query-params>
+    </http:request>
+
+    <!-- ✅ STEP 3: Transform using vars.coinName -->
+    <ee:transform doc:name="Transform Crypto Response">
+        <ee:message>
+            <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var coinName = vars.coinName
+var coinData = payload[coinName]
+---
+{
+    coin: coinName,
+    price_usd: coinData.usd,
+    market_cap_usd: coinData.usd_market_cap,
+    change_24h_percent: coinData.usd_24h_change,
+    volume_24h_usd: coinData.usd_24h_vol,
+    status: "success"
+}]]></ee:set-payload>
+        </ee:message>
+    </ee:transform>
+
+</flow>
+   <!-- ✅ GET /crypto/multiple - Multiple Coins Flow -->
+<flow name="get:\crypto\multiple:crypto--config">
+
+    <!-- ✅ STEP 1: Save coins name FIRST -->
+    <set-variable 
+        variableName="coinsName" 
+        value="#[attributes.queryParams.coins]" 
+        doc:name="Save Coins Name"/>
+
+    <!-- ✅ STEP 2: Call CoinGecko API -->
+    <http:request method="GET"
+        config-ref="CoinGecko_Config"
+        path="/simple/price"
+        doc:name="Call CoinGecko Multiple Coins">
+        <http:query-params><![CDATA[#[output application/java
+---
+{
+    "ids": vars.coinsName,
+    "vs_currencies": "usd",
+    "include_market_cap": "true",
+    "include_24hr_change": "true",
+    "include_24hr_vol": "true"
+}]]]></http:query-params>
+    </http:request>
+
+    <!-- ✅ STEP 3: Transform using vars.coinsName -->
+    <ee:transform doc:name="Transform Multiple Coins Response">
+        <ee:message>
+            <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var coinList = (vars.coinsName default "") splitBy ","
+var coinResults = coinList map (coinName) -> {
+    coin: coinName,
+    price_usd: payload[coinName].usd default "N/A",
+    market_cap_usd: payload[coinName].usd_market_cap default "N/A",
+    change_24h_percent: payload[coinName].usd_24h_change default "N/A",
+    volume_24h_usd: payload[coinName].usd_24h_vol default "N/A"
+}
+---
+{
+    total_coins: sizeOf(coinList),
+    coins: coinResults,
+    status: "success"
+}]]></ee:set-payload>
+        </ee:message>
+    </ee:transform>
+
+</flow>
+</mule>
